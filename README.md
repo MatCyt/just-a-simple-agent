@@ -1,2 +1,3 @@
-# python-blueprint
-generic python template repo structure to store project related settings
+# just-a-simple-agent
+
+A training ground for experimenting with a very simple agent setup in Python. 
