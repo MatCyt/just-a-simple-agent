@@ -32,8 +32,8 @@ def chat(
 ) -> dict[str, Any]:
 ```
 
-- `system_prompt` prepended as `{"role": "system", ...}` when provided.
-- `max_output_tokens` sent as `"max_tokens"` in the API payload.
+- `system_prompt`: when provided, a **copy** of the messages list is created with `{"role": "system", ...}` prepended. The caller's list is never mutated.
+- `max_output_tokens`: sent as `"max_tokens"` in the API payload. This is a behavior change — currently the API chooses its own default; now it will default to 4096 explicitly.
 - `*` forces keyword-only for new params — existing callers (`chat(history, tools_definitions)`) work unchanged.
 
 ## 2. `structured.py` — Standalone Structured Output Module
@@ -85,11 +85,27 @@ class Tool:
 
 ### `_infer_parameters(fn)` helper
 
-Reads type hints via `get_type_hints()` + `inspect.signature()`. Maps Python types to JSON Schema types (`str` → `"string"`, `float` → `"number"`, etc.). Detects required vs optional from default values.
+Reads type hints via `get_type_hints()` + `inspect.signature()`. Detects required vs optional from default values.
+
+**Complete type mapping:**
+
+| Python type | JSON Schema type |
+|-------------|-----------------|
+| `str` | `"string"` |
+| `int` | `"integer"` |
+| `float` | `"number"` |
+| `bool` | `"boolean"` |
+| `list` | `"array"` |
+| `dict` | `"object"` |
+| (no hint) | `"string"` (fallback) |
+
+**Limitation:** `_infer_parameters` produces bare-bones schemas — just `"type"` and `"required"`. It cannot infer per-parameter `"description"` or `"default"` fields. Tools needing those (like `generate_image`, `web_search`) pass explicit `parameters` to `from_function()`.
 
 ### Key difference from reference: synchronous
 
-The `_execute` wrapper calls `fn(**args)` directly. No async/await. Non-string return values are `json.dumps()`'d.
+The `_execute` wrapper in `from_function()` calls `fn(**args)` directly (no async/await). It unpacks the dict into keyword arguments, so the original function receives named params. Non-string return values are `json.dumps()`'d to ensure `execute` always returns `str`.
+
+**`execute` contract:** `Tool.execute` takes a single `dict` argument (the parsed tool call arguments from the LLM) and returns a `str`. The `agent()` loop calls `tool.execute(args)` — it does not unpack or stringify.
 
 ### Agent function signature change
 
@@ -109,6 +125,10 @@ def agent(
 - `model` and `system_prompt` pass through to `chat()`.
 - Module-level `TOOLS` dict and `tools_definitions` list removed — built from the `tools` parameter.
 - `_execute_tools` uses `tool.execute(args)` instead of dict lookup.
+
+### Circular import note
+
+Tool files use `from agent import Tool`. This is safe because after the refactor, `agent.py` no longer imports from `tools/` — that responsibility moves to `interaction.py` (or whatever script assembles the tool list). The import graph is: `interaction.py` → `tools/*.py` → `agent.py` → `ai.py` — no cycles.
 
 ## 4. Tool File Changes
 
